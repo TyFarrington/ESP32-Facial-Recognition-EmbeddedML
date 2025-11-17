@@ -31,12 +31,10 @@ void setup() {
     Serial.println("ESP32-S3 Face Detection System");
     Serial.println("=================================\n");
     
-    // Initialize LEDs
     pinMode(LED_RED, OUTPUT);
     pinMode(LED_GREEN, OUTPUT);
     setLED(false);
     
-    // Initialize camera
     Serial.println("Initializing camera...");
     if (!init_camera()) {
         Serial.println("ERROR: Camera initialization failed!");
@@ -47,7 +45,6 @@ void setup() {
     }
     Serial.println("Camera initialized successfully");
     
-    // Start WiFi Access Point and web server
     Serial.println("\nStarting WiFi Access Point...");
     if (cameraStream.begin("ESP32-FaceDetection", "network123")) {
         Serial.println("Access Point started");
@@ -70,10 +67,8 @@ void setup() {
 }
 
 void loop() {
-    // handle web requests
     cameraStream.update();
     
-    // grab a frame from the camera
     camera_fb_t *fb = capture_frame();
     if (!fb) {
         Serial.println("ERROR: Camera capture failed");
@@ -81,42 +76,70 @@ void loop() {
         return;
     }
     
-    // convert RGB565 camera data to RGB for Edge Impulse
+    // Convert camera frame to model input format
+    // Camera captures at 240x240, we downsample to 96x96 for the model
+    const int src_width = 240;
+    const int src_height = 240;
+    const int dst_width = EI_CLASSIFIER_INPUT_WIDTH;
+    const int dst_height = EI_CLASSIFIER_INPUT_HEIGHT;
+    
     ei::signal_t signal;
-    signal.total_length = EI_CLASSIFIER_INPUT_WIDTH * EI_CLASSIFIER_INPUT_HEIGHT * 3;  // 3 channels for RGB
+    signal.total_length = dst_width * dst_height * 3;
     
     signal.get_data = [&](size_t offset, size_t length, float *out_ptr) {
-        // RGB565 format: 2 bytes per pixel (R5 G6 B5)
-        // Edge Impulse expects RGB channels interleaved: R, G, B, R, G, B...
-        size_t pixel_count = length / 3;  // 3 channels per pixel
+        size_t pixel_count = length / 3;
         
         for (size_t i = 0; i < pixel_count; i++) {
-            size_t pixel_idx = (offset / 3) + i;
-            if (pixel_idx >= (EI_CLASSIFIER_INPUT_WIDTH * EI_CLASSIFIER_INPUT_HEIGHT)) {
+            size_t dst_pixel_idx = (offset / 3) + i;
+            if (dst_pixel_idx >= (dst_width * dst_height)) {
                 break;
             }
             
-            // read RGB565 pixel (2 bytes, little endian)
-            uint16_t pixel = ((uint16_t)fb->buf[pixel_idx * 2 + 1] << 8) | fb->buf[pixel_idx * 2];
+            // Find position in 96x96 output
+            int dst_x = dst_pixel_idx % dst_width;
+            int dst_y = dst_pixel_idx / dst_width;
             
-            // extract RGB from RGB565 (5 bits R, 6 bits G, 5 bits B)
-            uint8_t r = ((pixel >> 11) & 0x1F) << 3;  // 5 bits -> 8 bits
-            uint8_t g = ((pixel >> 5) & 0x3F) << 2;   // 6 bits -> 8 bits
-            uint8_t b = (pixel & 0x1F) << 3;          // 5 bits -> 8 bits
+            // Map to corresponding pixel in 240x240 source
+            int src_x = (dst_x * src_width) / dst_width;
+            int src_y = (dst_y * src_height) / dst_height;
+            size_t src_pixel_idx = src_y * src_width + src_x;
             
-            // normalize to 0.0-1.0 and set RGB channels
-            out_ptr[i * 3] = r / 255.0f;     // R channel
-            out_ptr[i * 3 + 1] = g / 255.0f; // G channel
-            out_ptr[i * 3 + 2] = b / 255.0f; // B channel
+            // Read RGB565 pixel - try little endian (ESP32 camera typically uses little endian)
+            uint16_t pixel = ((uint16_t)fb->buf[src_pixel_idx * 2 + 1] << 8) | fb->buf[src_pixel_idx * 2];
+            
+            // Extract RGB values from RGB565 format
+            uint8_t r = ((pixel >> 11) & 0x1F) << 3;
+            uint8_t g = ((pixel >> 5) & 0x3F) << 2;
+            uint8_t b = (pixel & 0x1F) << 3;
+            
+            // Try RGB order (Edge Impulse typically uses RGB)
+            out_ptr[i * 3] = r / 255.0f;
+            out_ptr[i * 3 + 1] = g / 255.0f;
+            out_ptr[i * 3 + 2] = b / 255.0f;
         }
         return 0;
     };
     
-    // run the model
+    // Debug output every 50 detections
+    if (totalDetections % 50 == 0) {
+        size_t center_idx = (120 * 240 + 120) * 2;
+        // Try both byte orders
+        uint16_t pixel_be = ((uint16_t)fb->buf[center_idx] << 8) | fb->buf[center_idx + 1];
+        uint16_t pixel_le = ((uint16_t)fb->buf[center_idx + 1] << 8) | fb->buf[center_idx];
+        uint8_t r_be = ((pixel_be >> 11) & 0x1F) << 3;
+        uint8_t g_be = ((pixel_be >> 5) & 0x3F) << 2;
+        uint8_t b_be = (pixel_be & 0x1F) << 3;
+        uint8_t r_le = ((pixel_le >> 11) & 0x1F) << 3;
+        uint8_t g_le = ((pixel_le >> 5) & 0x3F) << 2;
+        uint8_t b_le = (pixel_le & 0x1F) << 3;
+        Serial.printf("DEBUG [Det #%lu]: BE=0x%04X (R=%d,G=%d,B=%d) LE=0x%04X (R=%d,G=%d,B=%d)\n", 
+                      totalDetections, pixel_be, r_be, g_be, b_be, pixel_le, r_le, g_le, b_le);
+    }
+    
+    // Run the model
     ei_impulse_result_t result;
     EI_IMPULSE_ERROR rc = run_classifier(&signal, &result, false);
     
-    // give the frame buffer back
     esp_camera_fb_return(fb);
     
     if (rc != EI_IMPULSE_OK) {
@@ -125,28 +148,29 @@ void loop() {
         return;
     }
     
-    // get the confidence scores
+    // Get confidence scores
     float faceConfidence = result.classification[0].value;
     float noFaceConfidence = result.classification[1].value;
     
-    // 70% threshold seems to work well
-    bool faceDetected = faceConfidence > 0.7f;
+    if (totalDetections % 50 == 0) {
+        Serial.printf("DEBUG [Det #%lu]: Face=%.4f, NoFace=%.4f\n", 
+                      totalDetections, faceConfidence, noFaceConfidence);
+    }
     
-    // keep track of stats
+    // Check if face is detected (50% threshold)
+    bool faceDetected = faceConfidence > 0.5f;
+    
     totalDetections++;
     if (faceDetected) {
         faceDetections++;
     }
     
-    // update the LEDs
     setLED(faceDetected);
     
-    // send status to web interface if it's running
     if (cameraStream.isActive()) {
         cameraStream.updateStatus(faceDetected, faceConfidence, noFaceConfidence);
     }
     
-    // print to serial
     Serial.printf("[Detection #%lu] ", totalDetections);
     if (faceDetected) {
         Serial.print("FACE DETECTED ");
@@ -159,6 +183,5 @@ void loop() {
     Serial.printf(" | Success Rate: %.1f%%\n", 
                   (faceDetections * 100.0f) / totalDetections);
     
-    // don't run too fast
     delay(200);
 }

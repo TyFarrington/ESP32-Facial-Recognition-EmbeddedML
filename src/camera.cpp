@@ -2,7 +2,8 @@
 #include "camera_pins.h"
 #include <Arduino.h>
 
-// setup camera for 96x96 RGB - matches what the model expects
+// Set up camera to capture 240x240 frames
+// We'll downsample to 96x96 for the model
 bool init_camera() {
     camera_config_t config;
     config.ledc_channel = LEDC_CHANNEL_0;
@@ -25,8 +26,7 @@ bool init_camera() {
     config.pin_reset    = CAM_PIN_RESET;
     config.xclk_freq_hz = 20000000;
     
-    // 96x96 RGB565 to match model input, single buffer to save ram
-    config.frame_size   = FRAMESIZE_96X96;
+    config.frame_size   = FRAMESIZE_240X240;
     config.pixel_format = PIXFORMAT_RGB565;
     config.fb_count     = 1;
 
@@ -39,7 +39,7 @@ bool init_camera() {
     return true;
 }
 
-// grab the latest frame
+// Get a frame from the camera
 camera_fb_t* capture_frame() {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) {

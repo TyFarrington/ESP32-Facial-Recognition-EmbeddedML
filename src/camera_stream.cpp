@@ -16,6 +16,7 @@ CameraStream::~CameraStream() {
     }
 }
 
+// Start WiFi access point and web server
 bool CameraStream::begin(const char* ssid, const char* password) {
     apSSID = String(ssid);
     apPassword = String(password);
@@ -23,7 +24,6 @@ bool CameraStream::begin(const char* ssid, const char* password) {
     Serial.print("Starting Access Point: ");
     Serial.println(apSSID);
     
-    // Configure Access Point
     WiFi.mode(WIFI_AP);
     if (apPassword.length() > 0) {
         WiFi.softAP(apSSID.c_str(), apPassword.c_str());
@@ -34,7 +34,6 @@ bool CameraStream::begin(const char* ssid, const char* password) {
         Serial.println("No password (open network)");
     }
     
-    // Set AP IP address
     WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
     
     delay(100);
@@ -50,7 +49,6 @@ bool CameraStream::begin(const char* ssid, const char* password) {
         Serial.print("http://");
         Serial.println(apIP);
         
-        // Setup web server routes
         server->on("/", std::bind(&CameraStream::handleRoot, this));
         server->on("/stream", std::bind(&CameraStream::handleStream, this));
         server->on("/status", std::bind(&CameraStream::handleStatus, this));
@@ -66,12 +64,14 @@ bool CameraStream::begin(const char* ssid, const char* password) {
     }
 }
 
+// Handle web requests
 void CameraStream::update() {
     if (apStarted && server) {
         server->handleClient();
     }
 }
 
+// Update detection status for the web page
 void CameraStream::updateStatus(bool faceDetected, float faceConfidence, float noFaceConfidence) {
     lastFaceDetected = faceDetected;
     lastFaceConfidence = faceConfidence;
@@ -82,6 +82,7 @@ void CameraStream::updateStatus(bool faceDetected, float faceConfidence, float n
     }
 }
 
+// Serve the main web page
 void CameraStream::handleRoot() {
     String html = R"(
 <!DOCTYPE html>
@@ -172,8 +173,8 @@ void CameraStream::handleRoot() {
         <h1>ESP32-S3 Face Detection</h1>
         
         <div class="stream-container">
-            <h2>Live Camera Stream (96x96 RGB)</h2>
-            <canvas id="streamCanvas" width="96" height="96" style="border: 2px solid #4CAF50; border-radius: 5px; background: #000; image-rendering: pixelated; image-rendering: crisp-edges; width: 100%; max-width: 480px; height: auto;"></canvas>
+            <h2>Live Camera Stream (240x240 RGB)</h2>
+            <canvas id="streamCanvas" width="240" height="240" style="border: 2px solid #4CAF50; border-radius: 5px; background: #000; width: 100%; max-width: 480px; height: auto;"></canvas>
         </div>
         
         <div class="status-panel" id="statusPanel">
@@ -183,7 +184,6 @@ void CameraStream::handleRoot() {
     </div>
     
     <script>
-        // Update status every second
         function updateStatus() {
             fetch('/status')
                 .then(response => response.json())
@@ -191,7 +191,6 @@ void CameraStream::handleRoot() {
                     const panel = document.getElementById('statusPanel');
                     const content = document.getElementById('statusContent');
                     
-                    // Update panel class based on detection
                     panel.className = 'status-panel ' + (data.face_detected ? 'status-face' : 'status-no-face');
                     
                     const detectionRate = data.detection_count > 0 
@@ -232,14 +231,12 @@ void CameraStream::handleRoot() {
                 });
         }
         
-        // Update status every second
         setInterval(updateStatus, 1000);
         updateStatus();
         
-        // Handle RGB stream with canvas
         const canvas = document.getElementById('streamCanvas');
         const ctx = canvas.getContext('2d');
-        const imageData = ctx.createImageData(96, 96);
+        const imageData = ctx.createImageData(240, 240);
         
         function updateStream() {
             fetch('/stream')
@@ -247,23 +244,19 @@ void CameraStream::handleRoot() {
                 .then(buffer => {
                     const data = new Uint8Array(buffer);
                     
-                    // Convert RGB565 to RGBA for canvas
-                    // RGB565: 2 bytes per pixel (R5 G6 B5, little endian)
-                    for (let i = 0; i < 96 * 96 && i * 2 + 1 < data.length; i++) {
-                        // read RGB565 pixel (little endian)
-                        const pixel = (data[i * 2 + 1] << 8) | data[i * 2];
+                    // Convert RGB565 to RGBA for display
+                    for (let i = 0; i < 240 * 240 && i * 2 + 1 < data.length; i++) {
+                        // Try big endian (high byte first)
+                        const pixel = (data[i * 2] << 8) | data[i * 2 + 1];
+                        const r = ((pixel >> 11) & 0x1F) << 3;
+                        const g = ((pixel >> 5) & 0x3F) << 2;
+                        const b = (pixel & 0x1F) << 3;
                         
-                        // extract RGB from RGB565
-                        const r = ((pixel >> 11) & 0x1F) << 3;  // 5 bits -> 8 bits
-                        const g = ((pixel >> 5) & 0x3F) << 2;   // 6 bits -> 8 bits
-                        const b = (pixel & 0x1F) << 3;          // 5 bits -> 8 bits
-                        
-                        // set RGBA
                         const idx = i * 4;
-                        imageData.data[idx] = r;     // R
-                        imageData.data[idx + 1] = g; // G
-                        imageData.data[idx + 2] = b; // B
-                        imageData.data[idx + 3] = 255; // A
+                        imageData.data[idx] = r;
+                        imageData.data[idx + 1] = g;
+                        imageData.data[idx + 2] = b;
+                        imageData.data[idx + 3] = 255;
                     }
                     ctx.putImageData(imageData, 0, 0);
                 })
@@ -272,7 +265,6 @@ void CameraStream::handleRoot() {
                 });
         }
         
-        // Update stream every 200ms
         setInterval(updateStream, 200);
         updateStream();
     </script>
@@ -282,47 +274,21 @@ void CameraStream::handleRoot() {
     server->send(200, "text/html", html);
 }
 
+// Send current camera frame as binary data
 void CameraStream::handleStream() {
-    WiFiClient client = server->client();
-    String response = "HTTP/1.1 200 OK\r\n";
-    response += "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n";
-    server->sendContent(response);
-    
-    while (client.connected()) {
-        camera_fb_t *fb = esp_camera_fb_get();
-        if (!fb) {
-            Serial.println("Camera capture failed");
-            break;
-        }
-        
-        response = "--frame\r\n";
-        
-        // Handle different pixel formats
-        if (fb->format == PIXFORMAT_RGB565) {
-            // Send raw RGB565 data
-            response += "Content-Type: application/octet-stream\r\n";
-            response += "Content-Length: " + String(fb->len) + "\r\n\r\n";
-        } else if (fb->format == PIXFORMAT_GRAYSCALE) {
-            // Send raw grayscale data
-            response += "Content-Type: application/octet-stream\r\n";
-            response += "Content-Length: " + String(fb->len) + "\r\n\r\n";
-        } else {
-            // JPEG format
-            response += "Content-Type: image/jpeg\r\n";
-            response += "Content-Length: " + String(fb->len) + "\r\n\r\n";
-        }
-        server->sendContent(response);
-        
-        // Send image data
-        client.write((char*)fb->buf, fb->len);
-        server->sendContent("\r\n");
-        
-        esp_camera_fb_return(fb);
-        
-        delay(100); // ~10 FPS
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (!fb) {
+        Serial.println("Camera capture failed");
+        server->send(500, "text/plain", "Camera capture failed");
+        return;
     }
+    
+    server->send_P(200, "application/octet-stream", (const char*)fb->buf, fb->len);
+    
+    esp_camera_fb_return(fb);
 }
 
+// Return detection status as JSON
 void CameraStream::handleStatus() {
     String json = "{";
     json += "\"face_detected\":" + String(lastFaceDetected ? "true" : "false") + ",";
@@ -335,6 +301,7 @@ void CameraStream::handleStatus() {
     server->send(200, "application/json", json);
 }
 
+// Handle 404 errors
 void CameraStream::handleNotFound() {
     server->send(404, "text/plain", "Not Found");
 }
