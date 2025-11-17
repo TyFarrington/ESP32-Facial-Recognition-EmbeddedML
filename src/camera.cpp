@@ -2,6 +2,7 @@
 #include "camera_pins.h"
 #include <Arduino.h>
 
+// setup camera for 96x96 RGB - matches what the model expects
 bool init_camera() {
     camera_config_t config;
     config.ledc_channel = LEDC_CHANNEL_0;
@@ -18,14 +19,15 @@ bool init_camera() {
     config.pin_pclk     = CAM_PIN_PCLK;
     config.pin_vsync    = CAM_PIN_VSYNC;
     config.pin_href     = CAM_PIN_HREF;
-    config.pin_sscb_sda = CAM_PIN_SIOD;
-    config.pin_sscb_scl = CAM_PIN_SIOC;
+    config.pin_sccb_sda = CAM_PIN_SIOD;
+    config.pin_sccb_scl = CAM_PIN_SIOC;
     config.pin_pwdn     = CAM_PIN_PWDN;
     config.pin_reset    = CAM_PIN_RESET;
     config.xclk_freq_hz = 20000000;
-    config.frame_size   = FRAMESIZE_96X96;  // Good for tinyML face vs no-face
-    config.pixel_format = PIXFORMAT_GRAYSCALE;
-
+    
+    // 96x96 RGB565 to match model input, single buffer to save ram
+    config.frame_size   = FRAMESIZE_96X96;
+    config.pixel_format = PIXFORMAT_RGB565;
     config.fb_count     = 1;
 
     if (esp_camera_init(&config) != ESP_OK) {
@@ -37,6 +39,7 @@ bool init_camera() {
     return true;
 }
 
+// grab the latest frame
 camera_fb_t* capture_frame() {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) {
