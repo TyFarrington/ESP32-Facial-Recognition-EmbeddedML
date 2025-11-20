@@ -107,31 +107,10 @@ __attribute__((weak)) void *ei_malloc(size_t size) {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 1)
     // For large allocations (like tensor arena ~334KB), prefer PSRAM
     if (size > 50000) {  // 50KB threshold - tensor arena is ~334KB
-        #if defined(ARDUINO)
-        Serial.print("DEBUG: ei_malloc attempting PSRAM allocation of ");
-        Serial.print(size);
-        Serial.println(" bytes");
-        Serial.flush();
-        #else
-        ei_printf("DEBUG: ei_malloc attempting PSRAM allocation of %zu bytes\n", size);
-        #endif
         void* ptr = heap_caps_aligned_alloc(16, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (ptr) {
-            #if defined(ARDUINO)
-            Serial.print("DEBUG: ei_malloc PSRAM allocation successful at 0x");
-            Serial.println((uint32_t)ptr, HEX);
-            Serial.flush();
-            #else
-            ei_printf("DEBUG: ei_malloc PSRAM allocation successful at %p\n", ptr);
-            #endif
             return ptr;
         }
-        #if defined(ARDUINO)
-        Serial.println("DEBUG: ei_malloc PSRAM allocation failed, falling back to regular RAM");
-        Serial.flush();
-        #else
-        ei_printf("DEBUG: ei_malloc PSRAM allocation failed, falling back to regular RAM\n");
-        #endif
         // Fallback to default if PSRAM fails
     }
     return heap_caps_aligned_alloc(16, size, MALLOC_CAP_DEFAULT);
@@ -149,37 +128,11 @@ __attribute__((weak)) void *ei_calloc(size_t nitems, size_t size) {
     // For large allocations (tensor arena) and overflow buffers, prefer PSRAM
     // Lower threshold to catch ALL overflow buffers (576 bytes) and tensor arena (334KB)
     if (total_size > 100) {  // 100 byte threshold - catches ALL overflow buffers and tensor arena
-        #if defined(ARDUINO)
-        Serial.print("DEBUG: ei_calloc attempting PSRAM allocation of ");
-        Serial.print(total_size);
-        Serial.print(" bytes (nitems=");
-        Serial.print(nitems);
-        Serial.print(", size=");
-        Serial.print(size);
-        Serial.println(")");
-        Serial.flush();
-        #else
-        ei_printf("DEBUG: ei_calloc attempting PSRAM allocation of %zu bytes (nitems=%zu, size=%zu)\n", total_size, nitems, size);
-        #endif
-        
         void* ptr = heap_caps_aligned_alloc(16, total_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (ptr) {
             memset(ptr, 0, total_size);
-            #if defined(ARDUINO)
-            Serial.print("DEBUG: ei_calloc PSRAM allocation successful at 0x");
-            Serial.println((uint32_t)ptr, HEX);
-            Serial.flush();
-            #else
-            ei_printf("DEBUG: ei_calloc PSRAM allocation successful at %p\n", ptr);
-            #endif
             return ptr;
         }
-        #if defined(ARDUINO)
-        Serial.println("DEBUG: ei_calloc PSRAM allocation failed, falling back to regular RAM");
-        Serial.flush();
-        #else
-        ei_printf("DEBUG: ei_calloc PSRAM allocation failed, falling back to regular RAM\n");
-        #endif
         // Fallback to default if PSRAM fails
     }
     return heap_caps_calloc(nitems, size, MALLOC_CAP_DEFAULT);

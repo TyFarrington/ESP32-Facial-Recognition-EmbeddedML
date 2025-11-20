@@ -84,30 +84,10 @@ __attribute__((unused)) void * ei_aligned_calloc(size_t align, size_t size)
 		 */
 		uint32_t hdr_size = PTR_OFFSET_SZ + (align - 1);
 		
-		// Debug: Show when tensor arena is being allocated
-		#if defined(ARDUINO)
-		if (size > 100000) {  // Tensor arena is ~334KB
-			Serial.print("DEBUG: ei_aligned_calloc called for tensor arena: size=");
-			Serial.print(size);
-			Serial.print(", total=");
-			Serial.print(size + hdr_size);
-			Serial.println(" bytes");
-			Serial.flush();
-		}
-		#endif
-		
 		void * p = ei_calloc(size + hdr_size, 1);
 
 		if(p)
 		{
-			#if defined(ARDUINO)
-			if (size > 100000) {
-				Serial.print("DEBUG: ei_aligned_calloc got pointer at 0x");
-				Serial.println((uint32_t)p, HEX);
-				Serial.flush();
-			}
-			#endif
-			
 			/*
 			 * Add the offset size to malloc's pointer (we will always store that)
 			 * Then align the resulting value to the arget alignment
@@ -117,13 +97,6 @@ __attribute__((unused)) void * ei_aligned_calloc(size_t align, size_t size)
 			//Calculate the offset and store it behind our aligned pointer
 			*((offset_t *)ptr - 1) = (offset_t)((uintptr_t)ptr - (uintptr_t)p);
 
-		} else {
-			#if defined(ARDUINO)
-			if (size > 100000) {
-				Serial.println("DEBUG: ei_aligned_calloc FAILED - ei_calloc returned NULL!");
-				Serial.flush();
-			}
-			#endif
 		} // else NULL, could not malloc
 	} //else NULL, invalid arguments
 

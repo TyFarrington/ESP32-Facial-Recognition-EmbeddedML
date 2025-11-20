@@ -104,7 +104,12 @@ void loop() {
             int src_y = (dst_y * src_height) / dst_height;
             size_t src_pixel_idx = src_y * src_width + src_x;
             
-            // Read RGB565 pixel - try little endian (ESP32 camera typically uses little endian)
+            // Bounds check for source buffer
+            if (src_pixel_idx * 2 + 1 >= fb->len) {
+                break;
+            }
+            
+            // Read RGB565 pixel - little endian (ESP32 camera uses little endian)
             uint16_t pixel = ((uint16_t)fb->buf[src_pixel_idx * 2 + 1] << 8) | fb->buf[src_pixel_idx * 2];
             
             // Extract RGB values from RGB565 format
@@ -112,29 +117,13 @@ void loop() {
             uint8_t g = ((pixel >> 5) & 0x3F) << 2;
             uint8_t b = (pixel & 0x1F) << 3;
             
-            // Try RGB order (Edge Impulse typically uses RGB)
+            // Convert to normalized RGB (0.0-1.0) for Edge Impulse
             out_ptr[i * 3] = r / 255.0f;
             out_ptr[i * 3 + 1] = g / 255.0f;
             out_ptr[i * 3 + 2] = b / 255.0f;
         }
         return 0;
     };
-    
-    // Debug output every 50 detections
-    if (totalDetections % 50 == 0) {
-        size_t center_idx = (120 * 240 + 120) * 2;
-        // Try both byte orders
-        uint16_t pixel_be = ((uint16_t)fb->buf[center_idx] << 8) | fb->buf[center_idx + 1];
-        uint16_t pixel_le = ((uint16_t)fb->buf[center_idx + 1] << 8) | fb->buf[center_idx];
-        uint8_t r_be = ((pixel_be >> 11) & 0x1F) << 3;
-        uint8_t g_be = ((pixel_be >> 5) & 0x3F) << 2;
-        uint8_t b_be = (pixel_be & 0x1F) << 3;
-        uint8_t r_le = ((pixel_le >> 11) & 0x1F) << 3;
-        uint8_t g_le = ((pixel_le >> 5) & 0x3F) << 2;
-        uint8_t b_le = (pixel_le & 0x1F) << 3;
-        Serial.printf("DEBUG [Det #%lu]: BE=0x%04X (R=%d,G=%d,B=%d) LE=0x%04X (R=%d,G=%d,B=%d)\n", 
-                      totalDetections, pixel_be, r_be, g_be, b_be, pixel_le, r_le, g_le, b_le);
-    }
     
     // Run the model
     ei_impulse_result_t result;
@@ -151,11 +140,6 @@ void loop() {
     // Get confidence scores
     float faceConfidence = result.classification[0].value;
     float noFaceConfidence = result.classification[1].value;
-    
-    if (totalDetections % 50 == 0) {
-        Serial.printf("DEBUG [Det #%lu]: Face=%.4f, NoFace=%.4f\n", 
-                      totalDetections, faceConfidence, noFaceConfidence);
-    }
     
     // Check if face is detected (50% threshold)
     bool faceDetected = faceConfidence > 0.5f;
