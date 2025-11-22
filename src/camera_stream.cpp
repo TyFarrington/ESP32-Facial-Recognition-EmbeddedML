@@ -1,19 +1,8 @@
 /**
  * Camera Stream Module - Web Interface for Camera Streaming and Status Display
  * 
- * This module provides a web-based frontend for viewing the camera stream
- * and face detection status. It runs a WiFi Access Point and web server.
- * 
- * FRONTEND RGB565 TO RGB888 CONVERSION:
- * - Camera sends RGB565 data (16-bit pixels) via /stream endpoint
- * - JavaScript converts RGB565 to RGB888 for HTML5 Canvas display
- * - Uses BIG-ENDIAN byte order (opposite of backend) for correct color display
- * - Bit expansion fills lower bits to create smooth color gradients
- * 
- * WHY DIFFERENT BYTE ORDER THAN BACKEND?
- * - Backend uses little-endian (matches ESP32 memory layout)
- * - Frontend uses big-endian (corrects for network byte order/display)
- * - This ensures colors display correctly in the browser
+ * Provides web-based frontend for camera stream and face detection status.
+ * Runs WiFi Access Point and web server.
  */
 
 #include "camera_stream.h"
@@ -224,6 +213,9 @@ void CameraStream::handleRoot() {
             font-weight: bold;
             font-size: 1.2em;
         }
+        .hidden {
+            display: none;
+        }
     </style>
 </head>
 <body>
@@ -262,11 +254,11 @@ void CameraStream::handleRoot() {
                                 ${data.face_detected ? 'FACE DETECTED' : 'NO FACE'}
                             </span>
                         </div>
-                        <div class="stat">
+                        <div class="stat hidden">
                             <span class="stat-label">Face Confidence:</span>
                             <span class="stat-value">${(data.face_confidence * 100).toFixed(1)}%</span>
                         </div>
-                        <div class="stat">
+                        <div class="stat hidden">
                             <span class="stat-label">No Face Confidence:</span>
                             <span class="stat-value">${(data.no_face_confidence * 100).toFixed(1)}%</span>
                         </div>
@@ -297,114 +289,36 @@ void CameraStream::handleRoot() {
         const ctx = canvas.getContext('2d');
         const imageData = ctx.createImageData(240, 240);  // RGBA format: 4 bytes per pixel
         
-        /**
-         * Update Camera Stream - Fetches and displays camera frames
-         * 
-         * This function:
-         * 1. Fetches raw RGB565 data from /stream endpoint
-         * 2. Converts RGB565 to RGB888 for display
-         * 3. Draws the image to HTML5 Canvas
-         * 
-         * RGB565 TO RGB888 CONVERSION (Frontend):
-         * - Uses BIG-ENDIAN byte order (byte0 = high byte, byte1 = low byte)
-         * - This is OPPOSITE of backend to correct for display
-         * - Bit expansion fills lower bits for smooth color gradients
-         */
+        // Fetch and display camera frames
         function updateStream() {
-            // Fetch raw camera frame data (RGB565 format, 240x240 pixels)
             fetch('/stream')
                 .then(response => response.arrayBuffer())
                 .then(buffer => {
-                    // Convert buffer to byte array
-                    // Buffer contains RGB565 pixels: 240 * 240 * 2 = 115,200 bytes
                     const data = new Uint8Array(buffer);
                     
-                    /**
-                     * PROCESS EACH PIXEL: Convert RGB565 to RGB888
-                     * 
-                     * Loop through all 240x240 = 57,600 pixels
-                     * Each pixel is 2 bytes in RGB565 format
-                     */
+                    // Convert RGB565 to RGB888 for display
                     for (let i = 0; i < 240 * 240 && i * 2 + 1 < data.length; i++) {
-                        // Extract two bytes for this pixel
-                        const byte0 = data[i * 2];      // First byte (low byte in memory)
-                        const byte1 = data[i * 2 + 1];  // Second byte (high byte in memory)
+                        // Reconstruct RGB565 pixel (big-endian byte order)
+                        const pixel = (data[i * 2] << 8) | data[i * 2 + 1];
                         
-                        /**
-                         * RECONSTRUCT 16-BIT RGB565 PIXEL (BIG-ENDIAN)
-                         * 
-                         * IMPORTANT: Frontend uses BIG-ENDIAN (opposite of backend)
-                         * - Backend: (byte1 << 8) | byte0  (little-endian)
-                         * - Frontend: (byte0 << 8) | byte1 (big-endian)
-                         * 
-                         * Why different byte order?
-                         * - Network transmission and browser display may swap bytes
-                         * - Big-endian ensures correct color display in browser
-                         * - This is a common issue with RGB565 data transmission
-                         * 
-                         * Example: If data[i*2] = 0xF8, data[i*2+1] = 0x00
-                         *   pixel = (0xF8 << 8) | 0x00 = 0xF800 (red pixel)
-                         */
-                        const pixel = (byte0 << 8) | byte1;
+                        // Extract RGB565 components
+                        const r5 = (pixel >> 11) & 0x1F;
+                        const g6 = (pixel >> 5) & 0x3F;
+                        const b5 = pixel & 0x1F;
                         
-                        /**
-                         * EXTRACT RGB565 COMPONENTS
-                         * 
-                         * RGB565 bit layout: RRRRR GGGGGG BBBBB
-                         * - Bits 15-11: Red (5 bits, range 0-31)
-                         * - Bits 10-5:  Green (6 bits, range 0-63)
-                         * - Bits 4-0:   Blue (5 bits, range 0-31)
-                         */
-                        const r5 = (pixel >> 11) & 0x1F;  // Extract red (5 bits)
-                        const g6 = (pixel >> 5) & 0x3F;   // Extract green (6 bits)
-                        const b5 = pixel & 0x1F;           // Extract blue (5 bits)
+                        // Expand to RGB888 (fill lower bits for smooth gradients)
+                        const r = (r5 << 3) | (r5 >> 2);
+                        const g = (g6 << 2) | (g6 >> 4);
+                        const b = (b5 << 3) | (b5 >> 2);
                         
-                        /**
-                         * EXPAND TO RGB888 (8-BIT PER CHANNEL)
-                         * 
-                         * Bit expansion technique: Fill lower bits by duplicating upper bits
-                         * This creates smooth color gradients instead of banding.
-                         * 
-                         * Red (5 bits -> 8 bits):
-                         *   - Shift left 3: r5 << 3 (multiply by 8)
-                         *   - Fill lower 3 bits: r5 >> 2 (duplicate top 2 bits)
-                         *   - OR together: (r5 << 3) | (r5 >> 2)
-                         *   - Result: 0-31 -> 0-255 (full range)
-                         * 
-                         * Green (6 bits -> 8 bits):
-                         *   - Shift left 2: g6 << 2 (multiply by 4)
-                         *   - Fill lower 2 bits: g6 >> 4 (duplicate top 2 bits)
-                         *   - OR together: (g6 << 2) | (g6 >> 4)
-                         *   - Result: 0-63 -> 0-255 (full range)
-                         * 
-                         * Blue (5 bits -> 8 bits):
-                         *   - Same as red: (b5 << 3) | (b5 >> 2)
-                         *   - Result: 0-31 -> 0-255 (full range)
-                         * 
-                         * Why this method?
-                         * - Creates smooth color transitions (no banding)
-                         * - Better visual quality than simple bit-shifting
-                         * - Matches how displays expect RGB888 data
-                         */
-                        const r = (r5 << 3) | (r5 >> 2);  // Expand red: 5 bits -> 8 bits
-                        const g = (g6 << 2) | (g6 >> 4);   // Expand green: 6 bits -> 8 bits
-                        const b = (b5 << 3) | (b5 >> 2);   // Expand blue: 5 bits -> 8 bits
-                        
-                        /**
-                         * WRITE TO CANVAS IMAGE DATA (RGBA FORMAT)
-                         * 
-                         * Canvas ImageData uses RGBA format: 4 bytes per pixel
-                         * Layout: [Red][Green][Blue][Alpha]
-                         * - Alpha = 255 (fully opaque)
-                         */
-                        const idx = i * 4;              // Index in RGBA array (4 bytes per pixel)
-                        imageData.data[idx] = r;        // Red channel
-                        imageData.data[idx + 1] = g;    // Green channel
-                        imageData.data[idx + 2] = b;    // Blue channel
-                        imageData.data[idx + 3] = 255;  // Alpha channel (opaque)
+                        // Write to canvas (RGBA format)
+                        const idx = i * 4;
+                        imageData.data[idx] = r;
+                        imageData.data[idx + 1] = g;
+                        imageData.data[idx + 2] = b;
+                        imageData.data[idx + 3] = 255;
                     }
                     
-                    // Draw the converted image to canvas
                     ctx.putImageData(imageData, 0, 0);
                 })
                 .catch(error => {
@@ -412,9 +326,8 @@ void CameraStream::handleRoot() {
                 });
         }
         
-        // Update stream every 200ms (5 frames per second)
         setInterval(updateStream, 200);
-        updateStream();  // Initial update
+        updateStream();
     </script>
 </body>
 </html>

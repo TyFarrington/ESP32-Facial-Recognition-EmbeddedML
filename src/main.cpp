@@ -16,26 +16,54 @@
 #include "camera.h"
 #include "camera_stream.h"
 #include <esp_camera.h>
+#include <Adafruit_NeoPixel.h>
 
 #include "edge-impulse-sdk/classifier/ei_run_classifier.h"
 #include "model-parameters/model_metadata.h"
 
-// LED pin definitions for status indication
-#define LED_RED   3   // Red LED indicates no face detected
-#define LED_GREEN 2   // Green LED indicates face detected
+// LED pin definition - RGB LED on GPIO21
+#define LED_RGB_PIN 21
+#define LED_COUNT 1
+
+// NeoPixel strip object for RGB LED (GRB color order - standard for WS2812B)
+Adafruit_NeoPixel strip(LED_COUNT, LED_RGB_PIN, NEO_GRB + NEO_KHZ800);
 
 // Global objects and state
 CameraStream cameraStream;              // Web server for frontend streaming
 unsigned long totalDetections = 0;     // Total number of detection attempts
 unsigned long faceDetections = 0;      // Number of successful face detections
+unsigned long lastBlinkTime = 0;        // For flickering yellow LED
+bool greenLEDState = false;             // Current state of yellow LED flicker
 
 /**
  * Set LED status based on face detection result
- * @param faceDetected True if face was detected, false otherwise
+ * Flickers yellow when face detected, OFF when no face
  */
 void setLED(bool faceDetected) {
-    digitalWrite(LED_GREEN, faceDetected ? HIGH : LOW);
-    digitalWrite(LED_RED, faceDetected ? LOW : HIGH);
+    if (faceDetected) {
+        // Flicker yellow LED every 250ms
+        unsigned long currentTime = millis();
+        if (currentTime - lastBlinkTime >= 250) {
+            lastBlinkTime = currentTime;
+            greenLEDState = !greenLEDState;  // Toggle state for flickering
+            
+            if (greenLEDState) {
+                // Yellow ON: R=255, G=255, B=0 (red + green = yellow)
+                // With GRB order, Color(255, 255, 0) sends G=255, R=255, B=0 = YELLOW
+                strip.setPixelColor(0, strip.Color(255, 255, 0));
+            } else {
+                // Yellow OFF: All channels OFF
+                strip.setPixelColor(0, strip.Color(0, 0, 0));
+            }
+            strip.show();
+        }
+    } else {
+        // Turn off LED when no face
+        strip.setPixelColor(0, strip.Color(0, 0, 0));
+        strip.show();
+        greenLEDState = false;
+        lastBlinkTime = 0;
+    }
 }
 
 /**
@@ -74,11 +102,6 @@ void setup() {
     Serial.printf("Largest Free Block: %d bytes\n", ESP.getMaxAllocHeap());
     Serial.printf("Total Heap: %d bytes\n", ESP.getHeapSize());
     
-    // Configure LED pins for status indication
-    pinMode(LED_RED, OUTPUT);
-    pinMode(LED_GREEN, OUTPUT);
-    setLED(false);  // Start with red LED (no face)
-    
     // Initialize camera with RGB565 format, 240x240 resolution
     Serial.println("Initializing camera...");
     if (!init_camera()) {
@@ -106,6 +129,13 @@ void setup() {
     } else {
         Serial.println("WARNING: Access Point failed - continuing without streaming");
     }
+    
+    // Initialize RGB LED
+    strip.begin();
+    strip.setBrightness(100);
+    strip.clear();  // Turn off LED initially
+    strip.show();
+    delay(10);
     
     Serial.println("\n=================================");
     Serial.println("System Ready!");
@@ -174,30 +204,8 @@ void loop() {
     }
     
     /**
-     * Lambda function: Converts camera frame to model input format
-     * 
-     * This function is called by Edge Impulse SDK to get pixel data on-demand.
-     * It performs:
-     * 1. Image resizing: Maps 96x96 output pixels to 240x240 source pixels
-     * 2. RGB565 to RGB888 conversion: Expands 16-bit pixels to 24-bit
-     * 
-     * RGB565 Format (from camera):
-     *   Bit layout: RRRRR GGGGGG BBBBB (5 bits R, 6 bits G, 5 bits B)
-     *   Byte order: Little-endian (low byte first)
-     *   Example: Pixel value 0xF800 = Red pixel (all red bits set)
-     * 
-     * RGB565 to RGB888 Conversion:
-     *   Red:   Extract bits 15-11, shift left 3 (multiply by 8)
-     *          Result: 0-31 range -> 0-248 range (8-bit approximation)
-     *   Green: Extract bits 10-5, shift left 2 (multiply by 4)
-     *          Result: 0-63 range -> 0-252 range (8-bit approximation)
-     *   Blue:  Extract bits 4-0, shift left 3 (multiply by 8)
-     *          Result: 0-31 range -> 0-248 range (8-bit approximation)
-     * 
-     * Why this conversion method?
-     * - Simple bit-shifting is fast and efficient
-     * - Model was trained on similar conversion, so accuracy is maintained
-     * - Full 0-255 range not needed for grayscale conversion in model
+     * Convert camera frame (RGB565, 240x240) to model input (RGB888, 96x96)
+     * Performs resizing and RGB565 to RGB888 conversion
      */
     signal.get_data = [=](size_t offset, size_t length, float *out_ptr) {
         for (size_t i = 0; i < length; i++) {
@@ -221,58 +229,15 @@ void loop() {
                 break;
             }
             
-            /**
-             * RGB565 PIXEL EXTRACTION (Little-endian byte order)
-             * 
-             * Frame buffer stores pixels as: [low_byte, high_byte, low_byte, high_byte, ...]
-             * For pixel at index N:
-             *   - Low byte:  frame_buffer[N * 2]     (bits 0-7)
-             *   - High byte: frame_buffer[N * 2 + 1]  (bits 8-15)
-             * 
-             * Little-endian reconstruction:
-             *   pixel = (high_byte << 8) | low_byte
-             * 
-             * Example: If frame_buffer[0] = 0x00, frame_buffer[1] = 0xF8
-             *   pixel = (0xF8 << 8) | 0x00 = 0xF800 (red pixel)
-             */
+            // Extract RGB565 pixel (little-endian byte order)
             uint16_t pixel = ((uint16_t)frame_buffer[src_pixel_idx * 2 + 1] << 8) | frame_buffer[src_pixel_idx * 2];
             
-            /**
-             * RGB565 TO RGB888 CONVERSION
-             * 
-             * Extract color components from 16-bit RGB565 pixel:
-             * 
-             * Red (5 bits, range 0-31):
-             *   - Bits 15-11 contain red value
-             *   - Shift right 11, mask with 0x1F (5 bits), then shift left 3
-             *   - Formula: ((pixel >> 11) & 0x1F) << 3
-             *   - Result: 0-31 -> 0-248 (8-bit approximation)
-             * 
-             * Green (6 bits, range 0-63):
-             *   - Bits 10-5 contain green value
-             *   - Shift right 5, mask with 0x3F (6 bits), then shift left 2
-             *   - Formula: ((pixel >> 5) & 0x3F) << 2
-             *   - Result: 0-63 -> 0-252 (8-bit approximation)
-             * 
-             * Blue (5 bits, range 0-31):
-             *   - Bits 4-0 contain blue value
-             *   - Mask with 0x1F (5 bits), then shift left 3
-             *   - Formula: (pixel & 0x1F) << 3
-             *   - Result: 0-31 -> 0-248 (8-bit approximation)
-             */
-            uint8_t r = ((pixel >> 11) & 0x1F) << 3;  // Extract red, expand to 8-bit
-            uint8_t g = ((pixel >> 5) & 0x3F) << 2;   // Extract green, expand to 8-bit
-            uint8_t b = (pixel & 0x1F) << 3;          // Extract blue, expand to 8-bit
+            // Convert RGB565 to RGB888 (expand 5/6-bit channels to 8-bit)
+            uint8_t r = ((pixel >> 11) & 0x1F) << 3;  // Red: 5 bits -> 8 bits
+            uint8_t g = ((pixel >> 5) & 0x3F) << 2;   // Green: 6 bits -> 8 bits
+            uint8_t b = (pixel & 0x1F) << 3;          // Blue: 5 bits -> 8 bits
             
-            /**
-             * PACK RGB888 INTO 32-BIT INTEGER
-             * 
-             * Format: 0xRRGGBB (24 bits, padded to 32 bits)
-             * Layout: [Red 8 bits][Green 8 bits][Blue 8 bits][Unused 8 bits]
-             * 
-             * This packed format is what the Edge Impulse model expects.
-             * The model will later extract RGB channels and convert to grayscale.
-             */
+            // Pack RGB888 into 32-bit integer for model input
             uint32_t rgb888 = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
             
             // Convert to float for model input
@@ -302,8 +267,9 @@ void loop() {
     float faceConfidence = result.classification[0].value;      // Probability of face
     float noFaceConfidence = result.classification[1].value;    // Probability of no face
     
-    // Determine if face was detected (threshold: 50% confidence)
-    bool faceDetected = faceConfidence > 0.5f;
+    // Determine if face was detected (threshold: 0.5% confidence or above)
+    // Low threshold compensates for device/camera quality and lighting limitations
+    bool faceDetected = faceConfidence >= 0.005f;
     
     // Update detection statistics
     totalDetections++;
@@ -311,7 +277,7 @@ void loop() {
         faceDetections++;
     }
     
-    // Update LED status (green = face, red = no face)
+    // Update LED status (flickers yellow when face detected)
     setLED(faceDetected);
     
     // Update web interface with latest detection results

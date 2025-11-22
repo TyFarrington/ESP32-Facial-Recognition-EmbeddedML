@@ -74,108 +74,19 @@ bool init_camera() {
         return false;
     }
 
-    /**
-     * Configure camera sensor settings for optimal face detection
-     * 
-     * These settings optimize the camera for:
-     * - Low-light performance (auto exposure, auto gain)
-     * - Better visibility (increased brightness)
-     * - Accurate colors (auto white balance)
-     */
+    // Configure camera sensor for optimal ML feature detection
     sensor_t *s = esp_camera_sensor_get();
     if (s != nullptr) {
-        /**
-         * GAIN CONTROL (Automatic Gain Control - AGC)
-         * set_gain_ctrl(s, 1): Enable automatic gain control
-         * - Camera automatically adjusts sensor gain based on lighting
-         * - Increases sensitivity in low-light conditions
-         * - Helps maintain consistent image brightness
-         */
-        s->set_gain_ctrl(s, 1);
-        
-        /**
-         * EXPOSURE CONTROL (Automatic Exposure Control - AEC)
-         * set_exposure_ctrl(s, 1): Enable automatic exposure control
-         * - Camera automatically adjusts exposure time based on lighting
-         * - Prevents overexposure in bright light
-         * - Prevents underexposure in dim light
-         */
-        s->set_exposure_ctrl(s, 1);
-        
-        /**
-         * AEC VALUE (Auto Exposure Control Value)
-         * set_aec_value(s, 0): Set to 0 for full auto exposure
-         * - Value 0: Let camera fully auto-adjust exposure (recommended)
-         * - Higher values (e.g., 600-2400): Set maximum exposure limit
-         * - Lower values: Set minimum exposure limit
-         * - Setting to 0 removes fixed exposure limit, allowing full auto range
-         */
-        s->set_aec_value(s, 0);
-        
-        /**
-         * AGC GAIN (Automatic Gain Control Gain Level)
-         * set_agc_gain(s, 2): Set gain level to 2 (higher sensitivity)
-         * - Range: 0-30 (higher = more sensitive to light)
-         * - Value 2: Moderate gain boost for better low-light performance
-         * - Works with set_gain_ctrl to amplify sensor signal
-         * - Higher gain = brighter image but may introduce noise
-         */
-        s->set_agc_gain(s, 2);
-        
-        /**
-         * BRIGHTNESS
-         * set_brightness(s, 3): Increase brightness level
-         * - Range: -2 to 2 (ESP32) or 0-6 (some sensors)
-         * - Value 3: Increased brightness for better visibility
-         * - Helps in normal room lighting conditions
-         * - Makes images appear brighter without changing exposure
-         */
-        s->set_brightness(s, 3);
-        
-        /**
-         * CONTRAST
-         * set_contrast(s, 0): No contrast adjustment
-         * - Range: -2 to 2
-         * - Value 0: Neutral (no change)
-         * - Positive: Increase contrast (darker darks, brighter brights)
-         * - Negative: Decrease contrast (softer image)
-         */
-        s->set_contrast(s, 0);
-        
-        /**
-         * SATURATION
-         * set_saturation(s, 0): No saturation adjustment
-         * - Range: -2 to 2
-         * - Value 0: Neutral colors
-         * - Positive: More vibrant colors
-         * - Negative: More muted colors
-         */
-        s->set_saturation(s, 0);
-        
-        /**
-         * AWB GAIN (Auto White Balance Gain)
-         * set_awb_gain(s, 1): Enable auto white balance
-         * - Automatically adjusts color temperature
-         * - Compensates for different lighting conditions (daylight, fluorescent, etc.)
-         * - Ensures accurate color representation
-         */
-        s->set_awb_gain(s, 1);
-        
-        /**
-         * DCW (Downsize Enable)
-         * set_dcw(s, 1): Enable downsize control
-         * - Allows camera to optimize processing
-         * - Can improve performance at lower resolutions
-         */
-        s->set_dcw(s, 1);
-        
-        /**
-         * LENC (Lens Correction)
-         * set_lenc(s, 1): Enable lens correction
-         * - Corrects lens distortion
-         * - Improves image quality, especially at edges
-         */
-        s->set_lenc(s, 1);
+        s->set_gain_ctrl(s, 1);        // Auto gain control
+        s->set_exposure_ctrl(s, 1);    // Auto exposure control
+        s->set_aec_value(s, 0);        // Full auto exposure
+        s->set_agc_gain(s, 1);         // Moderate gain for cleaner images
+        s->set_brightness(s, 0);       // Neutral brightness (prevents saturation)
+        s->set_contrast(s, 1);         // Increased contrast (sharpens features)
+        s->set_saturation(s, 0);       // Neutral saturation
+        s->set_awb_gain(s, 1);         // Auto white balance
+        s->set_dcw(s, 1);              // Downsize enable
+        s->set_lenc(s, 1);             // Lens correction
     }
 
     Serial.println("Camera init OK!");
