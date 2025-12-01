@@ -1,36 +1,10 @@
 #ifndef FACE_RECOGNITION_DATA_H
 #define FACE_RECOGNITION_DATA_H
 
-// Reference embedding dimension (should match your model output)
-#define EMBEDDING_DIM 128
-
-// Output quantization parameters
-// #define EMBEDDING_OUTPUT_SCALE 0.00781250f
-// #define EMBEDDING_OUTPUT_ZERO_POINT 0
-// #define SIMILARITY_THRESHOLD 0.96969697f
-
-// Reference embedding for your face (from reference_embedding.npy)
-const int8_t reference_embedding[EMBEDDING_DIM] = {
-    1, 1, 12, -6, 5, 11, 16, 22, 
-    3, 12, -23, -21, -3, 3, -4, -4, 
-    1, 0, -2, 4, -3, -6, -12, -5, 
-    12, 30, 1, -4, 0, -20, 9, 5, 
-    1, -8, -27, -19, -1, 3, 5, 5, 
-    2, 15, -14, 12, 10, -19, -2, 5, 
-    14, -19, -1, 5, -2, 4, 6, 13, 
-    0, 1, 0, -1, 14, 4, -3, -20, 
-    2, 10, 7, 16, 3, -15, 0, 6, 
-    23, 1, 4, 8, -13, -12, 2, 0, 
-    -16, -7, -5, -9, 1, 17, 9, 3, 
-    10, 11, 2, -13, -6, -5, -1, -13, 
-    -16, -24, -10, 12, 8, 10, -4, 5, 
-    1, 8, 18, -25, 13, 0, 5, -5, 
-    7, -10, -19, 22, 1, 10, 15, -6, 
-    -9, -5, -8, 4, -20, 5, -4, 7
-};
-
-// Similarity threshold for face recognition (from similarity_threshold.npy)
-const float similarity_threshold = 0.35f; // Adjust with your actual value
+// Classification threshold for face recognition
+// This represents the minimum probability (0-1) required to classify as "your face"
+// From classification_quantization_params.json: classification_threshold
+const float similarity_threshold = 0.7172f;
 
 #endif // FACE_RECOGNITION_DATA_H
 

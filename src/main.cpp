@@ -77,67 +77,25 @@ void photo_save(camera_fb_t *fb, const char * fileName) {
 
 
 /**
- * Compute cosine similarity between two INT8 embeddings
- * Handles quantization: dequantized_value = (quantized_value - zero_point) * scale
- * With scale=0.0078125 (1/128) and zero_point=0, the scale factors cancel out in cosine similarity
+ * Verify if the captured face is recognized using classification probability
+ * 
+ * The model outputs a single probability value (0-1) via a classification head.
+ * Probability represents: how likely the input face is "your face" (class 1)
+ * 
+ * Process:
+ * 1. Dequantize INT8 output to float: probability = (output_int8 - zero_point) * scale
+ * 2. Compare with threshold: is_your_face = (probability >= threshold)
+ * 
+ * No need for reference embeddings or cosine similarity!
  */
-float cosine_similarity_int8(const int8_t* embedding1, const int8_t* embedding2, int dim) {
-    // Since both embeddings use same scale (0.0078125) and zero_point (0):
-    // dot(a_deq, b_deq) = dot(a_q * scale, b_q * scale) = scale² * dot(a_q, b_q)
-    // ||a_deq||² = scale² * ||a_q||²
-    // cosine_sim = (scale² * dot) / (scale * ||a|| * scale * ||b||) = dot / (||a|| * ||b||)
-    // The scale factors cancel out, so we can work with quantized values directly
+bool verify_face_classification(int8_t output_int8, float output_scale, int output_zero_point) {
+    // Dequantize output to get probability
+    float probability = (float(output_int8) - output_zero_point) * output_scale;
     
-    int32_t dot_product = 0;
-    int32_t norm1 = 0;
-    int32_t norm2 = 0;
+    Serial.printf("Probability: %.4f (threshold: %.4f)\n", 
+                  probability, similarity_threshold);
     
-    for (int i = 0; i < dim; i++) {
-        dot_product += (int32_t)embedding1[i] * (int32_t)embedding2[i];
-        norm1 += (int32_t)embedding1[i] * (int32_t)embedding1[i];
-        norm2 += (int32_t)embedding2[i] * (int32_t)embedding2[i];
-    }
-    
-    // Compute cosine similarity
-    float norm1_sqrt = sqrtf((float)norm1);
-    float norm2_sqrt = sqrtf((float)norm2);
-    
-    if (norm1_sqrt == 0.0f || norm2_sqrt == 0.0f) {
-        return 0.0f;
-    }
-    
-    return (float)dot_product / (norm1_sqrt * norm2_sqrt);
-}
-
-/**
- * Verify if the captured face matches the reference face
- * Works directly with INT8 quantized embeddings
- */
-bool verify_face_int8(const int8_t* captured_embedding_int8) {
-    // Print first 10 values of captured embedding
-    // Serial.print("Captured embedding (first 10): ");
-    // for (int i = 0; i < 128; i++) {
-    //     Serial.printf("%d ", captured_embedding_int8[i]);
-    // }
-    // Serial.println();
-    
-    // // Print first 10 values of reference embedding
-    // Serial.print("Reference embedding (first 10): ");
-    // for (int i = 0; i < 10; i++) {
-    //     Serial.printf("%d ", reference_embedding[i]);
-    // }
-    // Serial.println();
-    
-    float similarity = cosine_similarity_int8(
-        captured_embedding_int8, 
-        reference_embedding, 
-        EMBEDDING_DIM
-    );
-    
-    Serial.printf("Similarity: %.4f (threshold: %.4f)\n", 
-                  similarity, similarity_threshold);
-    
-    return similarity >= similarity_threshold;
+    return probability >= similarity_threshold;
 }
 
 // Get image from camera frame buffer and convert it to the input tensor
@@ -291,39 +249,23 @@ void loop() {
       dur_infer = esp_timer_get_time() - start;
       Serial.printf("Preprocessing: %llu ms, Inference: %llu ms\n", dur_prep/1000, dur_infer/1000);
 
-      // Get the embedding output (should be 128-dimensional)
+      // Get the classification output (single probability value)
       TfLiteTensor* output = g_nn->getOutput();
       
-      // Print output tensor information
-      // Serial.printf("Output tensor type: %d (0=float32, 1=int32, 9=int8)\n", output->type);
-      // Serial.printf("Output tensor dims: %d\n", output->dims->size);
-      // if (output->dims->size > 0) {
-      //   Serial.printf("Output tensor shape: [");
-      //   for (int i = 0; i < output->dims->size; i++) {
-      //     Serial.printf("%d", output->dims->data[i]);
-      //     if (i < output->dims->size - 1) Serial.printf(", ");
-      //   }
-      //   Serial.printf("]\n");
-      // }
-      // Serial.printf("Output scale: %.6f, zero_point: %d\n", 
-      //               output->params.scale, output->params.zero_point);
-      
-      // Check output type and compare with reference embedding
+      // Check output type and verify face
       bool is_match = false;
       if (output->type == kTfLiteInt8) {
-        // Direct INT8 comparison
-        int8_t* embedding = output->data.int8;
-        is_match = verify_face_int8(embedding);
+        // INT8 output - single probability value
+        int8_t output_int8 = output->data.int8[0];
+        float out_scale = output->params.scale;
+        int out_zero_point = output->params.zero_point;
+        is_match = verify_face_classification(output_int8, out_scale, out_zero_point);
       } else if (output->type == kTfLiteFloat32) {
-        // Float output - print first few values
-        Serial.println("Float output detected");
-        float* embedding_float = output->data.f;
-        Serial.print("Output values (first 10): ");
-        for (int i = 0; i < 10; i++) {
-          Serial.printf("%.3f ", embedding_float[i]);
-        }
-        Serial.println();
-        // You might need to quantize this or update the comparison function
+        // Float32 output - single probability value
+        float probability = output->data.f[0];
+        Serial.printf("Probability: %.4f (threshold: %.4f)\n", 
+                      probability, similarity_threshold);
+        is_match = probability >= similarity_threshold;
       }
       
       if (is_match) {
