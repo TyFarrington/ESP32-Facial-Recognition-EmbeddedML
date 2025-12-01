@@ -2,3 +2,6 @@
 .venv/
 .vscode/
 DNN_train/
+logs/
+__pycache__/
+captured_images/
