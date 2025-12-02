@@ -31,6 +31,14 @@ class SerialImageViewer:
         self.save_directory = os.path.join(os.getcwd(), "captured_images")
         self.image_counter = 0
         
+        # Variables to store recognition info
+        self.probability = None
+        self.threshold = None
+        self.match_status = None
+        self.preprocessing_time = None
+        self.inference_time = None
+        self.tensor_info = {}
+        
         # Create save directory if it doesn't exist
         if not os.path.exists(self.save_directory):
             os.makedirs(self.save_directory)
@@ -85,12 +93,54 @@ class SerialImageViewer:
         paned = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         
-        # Left side - Image display
-        image_frame = ttk.LabelFrame(paned, text="Image Display", padding="10")
-        paned.add(image_frame, weight=3)
+        # Left side - Image display and recognition info
+        left_frame = ttk.Frame(paned)
+        paned.add(left_frame, weight=3)
+        
+        image_frame = ttk.LabelFrame(left_frame, text="Image Display", padding="10")
+        image_frame.pack(fill=tk.BOTH, expand=True)
         
         self.image_label = ttk.Label(image_frame, text="No image received yet", anchor=tk.CENTER)
         self.image_label.pack(fill=tk.BOTH, expand=True)
+        
+        # Recognition info frame below image
+        recog_frame = ttk.LabelFrame(left_frame, text="Recognition Info", padding="10")
+        recog_frame.pack(fill=tk.X, pady=(10, 0))
+        
+        # Match status (large, prominent)
+        self.match_status_var = tk.StringVar(value="Waiting...")
+        self.match_status_label = ttk.Label(recog_frame, textvariable=self.match_status_var, 
+                                           font=('Arial', 16, 'bold'), anchor=tk.CENTER)
+        self.match_status_label.pack(pady=5)
+        
+        # Probability info
+        prob_frame = ttk.Frame(recog_frame)
+        prob_frame.pack(fill=tk.X, pady=2)
+        ttk.Label(prob_frame, text="Probability:", font=('Arial', 10, 'bold')).pack(side=tk.LEFT)
+        self.probability_var = tk.StringVar(value="--")
+        ttk.Label(prob_frame, textvariable=self.probability_var, font=('Arial', 10)).pack(side=tk.LEFT, padx=5)
+        
+        ttk.Label(prob_frame, text="Threshold:", font=('Arial', 10, 'bold')).pack(side=tk.LEFT, padx=(20, 0))
+        self.threshold_var = tk.StringVar(value="--")
+        ttk.Label(prob_frame, textvariable=self.threshold_var, font=('Arial', 10)).pack(side=tk.LEFT, padx=5)
+        
+        # Timing info
+        timing_frame = ttk.Frame(recog_frame)
+        timing_frame.pack(fill=tk.X, pady=2)
+        ttk.Label(timing_frame, text="Preprocessing:", font=('Arial', 9)).pack(side=tk.LEFT)
+        self.preprocess_time_var = tk.StringVar(value="-- ms")
+        ttk.Label(timing_frame, textvariable=self.preprocess_time_var, font=('Arial', 9)).pack(side=tk.LEFT, padx=5)
+        
+        ttk.Label(timing_frame, text="Inference:", font=('Arial', 9)).pack(side=tk.LEFT, padx=(20, 0))
+        self.inference_time_var = tk.StringVar(value="-- ms")
+        ttk.Label(timing_frame, textvariable=self.inference_time_var, font=('Arial', 9)).pack(side=tk.LEFT, padx=5)
+        
+        # Tensor info
+        tensor_frame = ttk.Frame(recog_frame)
+        tensor_frame.pack(fill=tk.X, pady=2)
+        self.tensor_info_var = tk.StringVar(value="")
+        ttk.Label(tensor_frame, textvariable=self.tensor_info_var, font=('Arial', 8), 
+                 foreground="gray").pack(side=tk.LEFT)
         
         # Right side - Log/Console
         log_frame = ttk.LabelFrame(paned, text="Console Log", padding="10")
@@ -271,9 +321,92 @@ class SerialImageViewer:
         self.image_label.config(image=photo, text="")
         self.image_label.image = photo  # Keep a reference
         self.info_var.set(f"Image size: {original_size[0]}x{original_size[1]} pixels")
+    
+    def update_recognition_info(self):
+        """Update the recognition info display (must be called from main thread)."""
+        # Update match status
+        if self.match_status:
+            self.match_status_var.set(self.match_status)
+            if "MATCH" in self.match_status.upper() and "NOT" not in self.match_status.upper():
+                self.match_status_label.config(foreground="green")
+            elif "NOT MATCH" in self.match_status.upper() or "UNAUTHORIZED" in self.match_status.upper():
+                self.match_status_label.config(foreground="red")
+            else:
+                self.match_status_label.config(foreground="orange")
+        
+        # Update probability
+        if self.probability is not None:
+            self.probability_var.set(f"{self.probability:.4f}")
+        
+        # Update threshold
+        if self.threshold is not None:
+            self.threshold_var.set(f"{self.threshold:.4f}")
+        
+        # Update timing
+        if self.preprocessing_time is not None:
+            self.preprocess_time_var.set(f"{self.preprocessing_time} ms")
+        
+        if self.inference_time is not None:
+            self.inference_time_var.set(f"{self.inference_time} ms")
+        
+        # Update tensor info
+        if self.tensor_info:
+            info_parts = []
+            if 'type' in self.tensor_info:
+                type_map = {9: 'int8', 0: 'float32'}
+                type_str = type_map.get(self.tensor_info['type'], str(self.tensor_info['type']))
+                info_parts.append(f"Type: {type_str}")
+            if 'scale' in self.tensor_info:
+                info_parts.append(f"Scale: {self.tensor_info['scale']}")
+            if 'zero_point' in self.tensor_info:
+                info_parts.append(f"Zero point: {self.tensor_info['zero_point']}")
+            self.tensor_info_var.set(" | ".join(info_parts))
+    
+    def parse_recognition_info(self, text):
+        """Parse recognition information from serial output."""
+        # Reset values
+        self.probability = None
+        self.threshold = None
+        self.match_status = None
+        self.preprocessing_time = None
+        self.inference_time = None
+        self.tensor_info = {}
+        
+        # Parse timing: "Preprocessing: 0 ms, Inference: 218 ms"
+        timing_match = re.search(r'Preprocessing:\s*(\d+)\s*ms,\s*Inference:\s*(\d+)\s*ms', text, re.IGNORECASE)
+        if timing_match:
+            self.preprocessing_time = int(timing_match.group(1))
+            self.inference_time = int(timing_match.group(2))
+        
+        # Parse probability: "Probability: 0.0039 (threshold: 0.9394)"
+        prob_match = re.search(r'Probability:\s*([0-9.]+)\s*\(threshold:\s*([0-9.]+)\)', text, re.IGNORECASE)
+        if prob_match:
+            self.probability = float(prob_match.group(1))
+            self.threshold = float(prob_match.group(2))
+        
+        # Parse match status: "Face MATCH" or "Face NOT MATCH - Unauthorized"
+        if re.search(r'Face\s+NOT\s+MATCH', text, re.IGNORECASE):
+            self.match_status = "Face NOT MATCH - Unauthorized"
+        elif re.search(r'Face\s+MATCH', text, re.IGNORECASE):
+            self.match_status = "Face MATCH - Authorized"
+        
+        # Parse tensor info: "Input tensor type: 9 (0=float32, 9=int8)"
+        tensor_type_match = re.search(r'Input tensor type:\s*(\d+)', text, re.IGNORECASE)
+        if tensor_type_match:
+            self.tensor_info['type'] = int(tensor_type_match.group(1))
+        
+        # Parse scale and zero_point: "Input scale: 0.003922, zero_point: -128"
+        scale_match = re.search(r'Input scale:\s*([0-9.]+),\s*zero_point:\s*(-?\d+)', text, re.IGNORECASE)
+        if scale_match:
+            self.tensor_info['scale'] = float(scale_match.group(1))
+            self.tensor_info['zero_point'] = int(scale_match.group(2))
+        
+        # Update display on main thread
+        self.root.after(0, self.update_recognition_info)
         
     def read_serial(self):
         """Read data from serial port in a separate thread."""
+        import time
         while self.running:
             try:
                 if self.serial_port and self.serial_port.in_waiting > 0:
@@ -282,7 +415,7 @@ class SerialImageViewer:
                     
                     if data:
                         self.log(f"RX: {data[:50]}...")
-                        self.buffer += data
+                        self.buffer += data + "\n"
                         
                         # Try to find base64 encoded images
                         matches = self.find_base64_image(self.buffer)
@@ -290,6 +423,25 @@ class SerialImageViewer:
                         for match in matches:
                             self.log(f"Found base64 image ({len(match)} chars)")
                             if self.decode_and_display_image(match):
+                                # Wait a bit to accumulate the recognition info lines
+                                time.sleep(0.2)
+                                
+                                # Read any remaining data
+                                while self.serial_port.in_waiting > 0:
+                                    extra_data = self.serial_port.readline().decode('utf-8', errors='ignore').strip()
+                                    if extra_data:
+                                        self.log(f"RX: {extra_data[:50]}...")
+                                        self.buffer += extra_data + "\n"
+                                
+                                # Parse recognition info from the buffer (after IMAGE END)
+                                end_marker = "=== IMAGE END ==="
+                                if end_marker in self.buffer:
+                                    # Get text after the image end marker
+                                    end_index = self.buffer.find(end_marker) + len(end_marker)
+                                    info_text = self.buffer[end_index:]
+                                    self.log(f"Parsing recognition info from: {info_text[:200]}")
+                                    self.parse_recognition_info(info_text)
+                                
                                 # Clear buffer after successful decode
                                 self.buffer = ""
                                 break

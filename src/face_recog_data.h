@@ -1,10 +1,17 @@
 #ifndef FACE_RECOGNITION_DATA_H
 #define FACE_RECOGNITION_DATA_H
 
+// Quantization parameters for embedding model
+#define INPUT_SCALE 0.003921568859368563f
+#define INPUT_ZERO_POINT -128
+#define OUTPUT_SCALE 0.00390625f
+#define OUTPUT_ZERO_POINT -128
+
 // Classification threshold for face recognition
 // This represents the minimum probability (0-1) required to classify as "your face"
 // From classification_quantization_params.json: classification_threshold
-const float similarity_threshold = 0.7172f;
+#define THRESHOLD 0.9393939393939394f
+const float similarity_threshold = THRESHOLD;
 
 #endif // FACE_RECOGNITION_DATA_H
 

@@ -3,5 +3,5 @@
   "input_zero_point": -128,
   "output_scale": 0.00390625,
   "output_zero_point": -128,
-  "classification_threshold": 0.7171717171717172
+  "classification_threshold": 0.9393939393939394
 }
