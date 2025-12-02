@@ -1,5 +1,11 @@
 # ESP32-S3 Face Detection System
 
+## Team:
+- **Aiden Burke**
+- **Ryland Edwards**
+- **Ty Farrington**
+- **Colin Treanor**
+
 A real-time face detection system using machine learning on the ESP32-S3 microcontroller. Detects human faces in camera view and provides visual feedback via LEDs and a web interface.
 
 ![XIAO ESP32S3 Sense Device](images/device.jpg)
